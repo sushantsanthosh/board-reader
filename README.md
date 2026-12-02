@@ -5,7 +5,10 @@ finds every word on it, and traces the longest one.
 
 Files:
 - `index.html`: the whole app (camera, letter reading with tesseract.js, solver, path drawing)
-- `words.txt`: ENABLE word list, one word per line. Swap in your own list to match your game.
+- `words.txt`: common English words, one per line, most common first. It is the ENABLE Scrabble list
+  filtered by real-world frequency (wordfreq Zipf score: at least 2.5 for 3-6 letters, 3.5 for 7-8,
+  4.0 for 9+), so obscure words the game rejects are left out. Words of the same length are ranked
+  by their order in this file.
 
 ## Run it on your computer
 Browsers only allow the camera on `https://` or `localhost`, and the page has to be

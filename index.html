@@ -118,7 +118,7 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
     <div class="best" id="best"><p class="m">Start scanning, upload a screenshot, or type the 16 letters in.</p></div>
     <div class="words" id="words"></div>
     <details><summary>What the camera saw</summary><canvas id="seen" width="1" height="1"></canvas></details>
-    <p style="margin-top:18px;font-size:13px;color:var(--mute)">Version 5 · recognises I by shape</p>
+    <p style="margin-top:18px;font-size:13px;color:var(--mute)">Version 6 · common words only</p>
   </section>
 </main>
 
@@ -127,7 +127,7 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
 {
 const $ = id => document.getElementById(id);
 const grid = $('grid'), video = $('video'), statusEl = $('status');
-let trie = null, worker = null, found = null, busy = false;
+let trie = null, worker = null, found = null, busy = false, rank = new Map();
 let track = null, hwZoom = false, digiZoom = 1;
 let scanning = false, loopDone = Promise.resolve(), history = [], shown = '', lastThumb = null, lastOcr = 0;
 
@@ -157,10 +157,11 @@ function status(msg, err=false, p=null){ statusEl.textContent = msg; statusEl.cl
 async function loadWords(){
   try {
     const t = await (await fetch('words.txt')).text();
-    trie = {};
+    trie = {}; rank = new Map();
     for (const line of t.split('\n')) {
       const w = line.trim().toUpperCase();
       if (w.length < 3 || !/^[A-Z]+$/.test(w)) continue;
+      if (!rank.has(w)) rank.set(w, rank.size);   // words.txt is sorted most common first
       let n = trie; for (const ch of w) n = n[ch] || (n[ch] = {}); n.$ = w;
     }
     status('Ready. Start the camera or upload a screenshot.', false, 0);
@@ -194,7 +195,8 @@ function runSolve(){
   if (b.some(l => !l)) { status('Some tiles are empty. Tap them to type the letter.', true); return; }
   if (!trie) { status('Still loading the word list…'); return; }
   found = solve(b);
-  const ranked = [...found.keys()].sort((a, z) => z.length - a.length || a.localeCompare(z));
+  // longest first; within a length, most common first
+  const ranked = [...found.keys()].sort((a, z) => z.length - a.length || rank.get(a) - rank.get(z));
   if (!ranked.length) { $('best').innerHTML = '<p class="m">No words found on this board.</p>'; return; }
   const groups = {};
   for (const w of ranked) (groups[w.length] ||= []).push(w);
