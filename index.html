@@ -19,6 +19,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Lexend,system-
 button,.btn{font:600 16px Lexend,system-ui,sans-serif;min-height:48px;padding:0 20px;border-radius:14px;border:0;background:var(--path);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
 button.alt,.btn.alt{background:var(--tray);color:var(--ink);box-shadow:inset 0 0 0 1px #2d4685}
 button:disabled{opacity:.45;cursor:default}
+button.paused{background:var(--go)}
 button:focus-visible,.btn:focus-within,input:focus-visible{outline:3px solid #8fb4ff;outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -32,7 +33,7 @@ button:focus-visible,.btn:focus-within,input:focus-visible{outline:3px solid #8f
 </style>
 <header class="band top">
   <h1>Board Reader</h1>
-  <p>Line the 4×4 board up with the frame and capture it. The page reads the letters, finds the longest word and shows how to swipe it. Tap any tile to fix a misread letter.</p>
+  <p>Press Start and point your camera at the 4×4 board, lined up with the frame. The page keeps scanning, reads the letters, finds the longest word and shows how to swipe it. Tap any tile to fix a misread letter.</p>
 </header>
 
 <style>
@@ -65,7 +66,7 @@ button:focus-visible,.btn:focus-within,input:focus-visible{outline:3px solid #8f
       <video id="video" playsinline muted></video>
       <div class="guide" aria-hidden="true"></div>
       <div class="camoff" id="camoff">
-        <div><p style="margin:0 0 14px">Camera is off</p><button id="start">Start camera</button></div>
+        <div><p style="margin:0 0 14px">Camera is off</p><button id="start">Start scanning</button></div>
       </div>
     </div>
     <div class="zoom" id="zoomrow" hidden>
@@ -74,7 +75,7 @@ button:focus-visible,.btn:focus-within,input:focus-visible{outline:3px solid #8f
       <output id="zoomval" for="zoom">1.0×</output>
     </div>
     <div class="row">
-      <button id="snap" disabled>Capture board</button>
+      <button id="snap" disabled>Pause scanning</button>
       <label class="btn alt">Upload screenshot<input id="file" type="file" accept="image/*" hidden></label>
     </div>
     <p id="status" role="status">Loading word list…</p>
@@ -112,7 +113,7 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
       <button id="clear" class="alt">Clear board</button>
       <button id="solve">Find words</button>
     </div>
-    <div class="best" id="best"><p class="m">Capture a board, upload a screenshot, or type the 16 letters in.</p></div>
+    <div class="best" id="best"><p class="m">Start scanning, upload a screenshot, or type the 16 letters in.</p></div>
     <div class="words" id="words"></div>
     <details><summary>What the camera saw</summary><canvas id="seen" width="1" height="1"></canvas></details>
   </section>
@@ -125,6 +126,7 @@ const $ = id => document.getElementById(id);
 const grid = $('grid'), video = $('video'), statusEl = $('status');
 let trie = null, worker = null, found = null, busy = false;
 let track = null, hwZoom = false, digiZoom = 1;
+let scanning = false, loopDone = Promise.resolve(), lastRead = '', shown = '', lastThumb = null;
 
 // ---------- board cells ----------
 grid.innerHTML = Array.from({length:16}, (_, i) =>
@@ -136,6 +138,8 @@ cells.forEach((el, i) => {
     let v = el.value.toUpperCase().replace(/[^A-Z]/g, '');
     v = v.startsWith('QU') ? 'QU' : v.slice(-1);
     el.value = v; el.classList.remove('bad');
+    if (scanning) pauseScan('Paused because you edited a tile. Press Resume to scan again.');
+    shown = '';
     clearResults();
     if (v && i < 15) cells[i + 1].focus();
     if (cells.every(c => c.value)) runSolve();
@@ -331,22 +335,29 @@ async function ocrTile(w, lc){
   return '?';
 }
 
+// Find the tiles and read all 16 letters. quiet = no per-tile progress (used while scanning).
+async function ocrBoard(canvas, quiet){
+  let boxes = findTiles(canvas), how = 'found the tiles';
+  if (!boxes) { boxes = equalSplit(canvas); how = 'used the guide grid'; }
+  const seen = $('seen'); seen.width = canvas.width; seen.height = canvas.height;
+  const sg = seen.getContext('2d'); sg.drawImage(canvas, 0, 0); sg.strokeStyle = '#ff4d5e'; sg.lineWidth = Math.max(2, canvas.width/200);
+  boxes.forEach(b => sg.strokeRect(b.x, b.y, b.w, b.h));
+  const w = await getWorker(), letters = [];
+  for (let i = 0; i < 16; i++) {
+    if (!quiet) status(`Reading tile ${i+1} of 16…`, false, (i+1)/16);
+    const lc = letterCanvas(canvas, boxes[i]);
+    letters.push(lc ? await ocrTile(w, lc) : '?');
+    if (quiet && letters[i] === '?') return { letters: null, how };  // a blank tile: not a full board, stop early
+  }
+  return { letters, how };
+}
+
 async function readBoard(canvas){
   if (busy) return; busy = true;
   try {
-    let boxes = findTiles(canvas), how = 'found the tiles';
-    if (!boxes) { boxes = equalSplit(canvas); how = 'used the guide grid'; }
-    const seen = $('seen'); seen.width = canvas.width; seen.height = canvas.height;
-    const sg = seen.getContext('2d'); sg.drawImage(canvas, 0, 0); sg.strokeStyle = '#ff4d5e'; sg.lineWidth = Math.max(2, canvas.width/200);
-    boxes.forEach(b => sg.strokeRect(b.x, b.y, b.w, b.h));
-    const w = await getWorker(), letters = [];
-    for (let i = 0; i < 16; i++) {
-      status(`Reading tile ${i+1} of 16…`, false, (i+1)/16);
-      const lc = letterCanvas(canvas, boxes[i]);
-      let t = '?';
-      if (lc) t = await ocrTile(w, lc);
-      letters.push(t);
-    }
+    const { letters, how } = await ocrBoard(canvas, false);
+    if (!letters) throw new Error('no board');
+    shown = letters.join(',');
     setBoard(letters); clearResults();
     const bad = letters.filter(l => l === '?').length;
     if (bad) status(`Read the board (${how}), but ${bad} tile${bad>1?'s':''} came out blank. Tap the outlined tiles to fill them in.`, true, 0);
@@ -363,8 +374,7 @@ $('start').addEventListener('click', async () => {
     video.srcObject = stream; await video.play();
     $('camoff').hidden = true; $('snap').disabled = false;
     setupZoom(stream);
-    status('Fit the board inside the white frame, then capture.');
-    getWorker().then(() => status('Fit the board inside the white frame, then capture.', false, 0)).catch(() => {});
+    startScan();
   } catch (e) { status('Camera unavailable (' + e.name + '). You can upload a screenshot instead.', true); }
 });
 
@@ -396,15 +406,66 @@ async function applyZoom(){
 }
 zoomEl.addEventListener('input', applyZoom);
 
-$('snap').addEventListener('click', () => {
-  const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function grabFrame(){
+  const vw = video.videoWidth, vh = video.videoHeight;
   // the guide is inset 6% on each side of the square view; digital zoom shrinks the visible area
   const side = Math.min(vw, vh) * .88 / digiZoom;
-  readBoard(toCanvas(video, (vw - side)/2, (vh - side)/2, side, side, 1200));
-});
+  return toCanvas(video, (vw - side)/2, (vh - side)/2, side, side, 1200);
+}
+
+// 24x24 grey thumbnail, used to skip OCR while the picture isn't changing
+function thumb(c){
+  const t = toCanvas(c, 0, 0, c.width, c.height, 24), d = t.getContext('2d').getImageData(0, 0, t.width, t.height).data;
+  const g = new Float32Array(d.length / 4); for (let i = 0; i < g.length; i++) g[i] = (d[i*4] + d[i*4+1] + d[i*4+2]) / 3;
+  return g;
+}
+const thumbDiff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
+
+async function scanLoop(){
+  while (scanning) {
+    if (!video.videoWidth || busy) { await sleep(200); continue; }
+    const frame = grabFrame(), th = thumb(frame);
+    // board already shown and the view hasn't moved: nothing new to read
+    if (shown && lastThumb && thumbDiff(th, lastThumb) < 6) { await sleep(300); continue; }
+    try {
+      const { letters } = await ocrBoard(frame, true);
+      if (!scanning) break;
+      if (!letters) { lastRead = ''; lastThumb = null; status('Scanning… fit the board inside the frame.', false, 0); }
+      else {
+        const key = letters.join(',');
+        if (key === shown) { lastThumb = th; status('Scanning… same board.', false, 0); }
+        else if (key === lastRead) {           // read the same 16 letters twice in a row: trust it
+          shown = key; lastThumb = th; setBoard(letters); clearResults(); runSolve();
+          status(`Board found (${found ? found.size : 0} words). Still scanning; point at a new board any time.`, false, 0);
+        } else status('Scanning… checking the letters.', false, .5);
+        lastRead = key;
+      }
+    } catch (e) { status('Scanning… (' + e.message + ')', true, 0); await sleep(500); }
+    await sleep(120);
+  }
+}
+
+function startScan(){
+  if (scanning) return;
+  scanning = true; lastRead = ''; lastThumb = null;
+  $('snap').textContent = 'Pause scanning'; $('snap').classList.remove('paused');
+  status('Starting the letter reader…', false, .05);
+  loopDone = scanLoop();
+}
+async function pauseScan(msg){
+  if (!scanning) return;
+  scanning = false;
+  $('snap').textContent = 'Resume scanning'; $('snap').classList.add('paused');
+  await loopDone;
+  status(msg || 'Paused. Press Resume to keep scanning.', false, 0);
+}
+$('snap').addEventListener('click', () => scanning ? pauseScan() : startScan());
 
 $('file').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
+  if (scanning) await pauseScan();
   const img = new Image(); img.src = URL.createObjectURL(f);
   await img.decode();
   const full = toCanvas(img, 0, 0, img.naturalWidth, img.naturalHeight, 1600);
