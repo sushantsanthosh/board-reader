@@ -7,8 +7,9 @@ Files:
 - `index.html`: the whole app (camera, letter reading with tesseract.js, solver, path drawing)
 - `words.txt`: common English words, one per line, most common first. It is the ENABLE Scrabble list
   filtered by real-world frequency (wordfreq Zipf score: at least 2.5 for 3-6 letters, 3.5 for 7-8,
-  4.0 for 9+), so obscure words the game rejects are left out. Words of the same length are ranked
-  by their order in this file.
+  4.0 for 9+), with names, places and nationalities removed, so words the game rejects are left out.
+  Words of the same length are ranked by their order in this file. Rebuild it with
+  `tools/build_words.py` (instructions at the top of that file).
 
 ## Run it on your computer
 Browsers only allow the camera on `https://` or `localhost`, and the page has to be
