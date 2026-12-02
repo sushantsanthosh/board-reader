@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board Reader</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;600;700&display=swap">
+<style>
+/* VOICE: a game companion, quick and friendly, no clutter.
+   IDEA: the game's own board, tiles on a deep blue tray.
+   PICTURE: the live camera with a 4x4 guide, then the board with the traced path.
+   COLOUR and TYPE: navy tray, beige tiles, coral path, green start; Lexend throughout.
+   LAYOUT: one column on phones; camera left, board right above 900px. */
+:root{color-scheme:dark;--bg:#0b1a3a;--tray:#13295a;--tile:#e6e1d1;--tileink:#1b1b1b;--ink:#eef2ff;--mute:#a9b6dc;--path:#ff4d5e;--go:#2fbf71}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Lexend,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,4vw,48px) max(5vw,16px)}
+button,.btn{font:600 16px Lexend,system-ui,sans-serif;min-height:48px;padding:0 20px;border-radius:14px;border:0;background:var(--path);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button.alt,.btn.alt{background:var(--tray);color:var(--ink);box-shadow:inset 0 0 0 1px #2d4685}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,.btn:focus-within,input:focus-visible{outline:3px solid #8fb4ff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{padding-bottom:0;max-width:1240px;margin:auto}
+.top h1{font-size:clamp(30px,5vw,44px);line-height:1.05;margin:0 0 8px;text-wrap:balance}
+.top p{margin:0;color:var(--mute);max-width:62ch}
+</style>
+<header class="band top">
+  <h1>Board Reader</h1>
+  <p>Line the 4×4 board up with the frame and capture it. The page reads the letters, finds the longest word and shows how to swipe it. Tap any tile to fix a misread letter.</p>
+</header>
+
+<style>
+.app{max-width:1240px;margin:auto;display:grid;gap:clamp(20px,3vw,40px);grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){.app{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}}
+.stage{position:relative;aspect-ratio:1;border-radius:22px;overflow:hidden;background:#06102a;box-shadow:0 18px 40px #0007}
+.stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.guide{position:absolute;inset:6%;border:3px solid #fff;border-radius:14px;pointer-events:none;
+  background:linear-gradient(90deg,transparent calc(25% - 1px),#fff8 0 calc(25% + 1px),transparent 0 calc(50% - 1px),#fff8 0 calc(50% + 1px),transparent 0 calc(75% - 1px),#fff8 0 calc(75% + 1px),transparent 0),
+  linear-gradient(transparent calc(25% - 1px),#fff8 0 calc(25% + 1px),transparent 0 calc(50% - 1px),#fff8 0 calc(50% + 1px),transparent 0 calc(75% - 1px),#fff8 0 calc(75% + 1px),transparent 0);
+  box-shadow:0 0 0 999px #0006}
+.camoff{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute)}
+.camoff[hidden]{display:none}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.row>*{flex:1 1 150px}
+#status{min-height:1.5em;margin:12px 0 0;color:var(--mute)}
+#status.err{color:#ffb3ba}
+.bar{height:6px;border-radius:3px;background:var(--tray);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;width:0;background:var(--go);transition:width .2s}
+</style>
+<main class="band app">
+  <section aria-label="Camera">
+    <div class="stage">
+      <video id="video" playsinline muted></video>
+      <div class="guide" aria-hidden="true"></div>
+      <div class="camoff" id="camoff">
+        <div><p style="margin:0 0 14px">Camera is off</p><button id="start">Start camera</button></div>
+      </div>
+    </div>
+    <div class="row">
+      <button id="snap" disabled>Capture board</button>
+      <label class="btn alt">Upload screenshot<input id="file" type="file" accept="image/*" hidden></label>
+    </div>
+    <p id="status" role="status">Loading word list…</p>
+    <div class="bar" aria-hidden="true"><i id="prog"></i></div>
+  </section>
+
+<style>
+.board{position:relative;aspect-ratio:1;background:var(--tray);border-radius:22px;padding:6px;box-shadow:0 18px 40px #0007}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:6px;height:100%}
+.cell{width:100%;height:100%;border:0;border-radius:16px;background:var(--tile);color:var(--tileink);text-align:center;
+  font:700 clamp(28px,8vw,52px) Lexend,system-ui,sans-serif;text-transform:uppercase;box-shadow:inset 0 -6px 0 #0002,0 3px 0 #0004;padding:0}
+.cell.on{background:#ffd9dc}.cell.start{background:#c9f2d9}.cell.bad{box-shadow:inset 0 0 0 4px var(--path)}
+.board svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.best{margin-top:22px}
+.best .w{font-size:clamp(36px,7vw,52px);font-weight:700;line-height:1.05;letter-spacing:.04em}
+.best .m{color:var(--mute)}
+.words{margin-top:18px;display:grid;gap:12px}
+.words h3{margin:0 0 6px;font-size:14px;font-weight:600;color:var(--mute)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{min-height:36px;padding:0 12px;border-radius:10px;font-size:14px;background:var(--tray);box-shadow:inset 0 0 0 1px #2d4685}
+.chips button.sel{background:var(--path);box-shadow:none}
+details{margin-top:20px;color:var(--mute)}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
+#seen{max-width:100%;border-radius:12px;display:block}
+</style>
+  <section aria-label="Board and words">
+    <div class="board">
+      <div class="grid" id="grid"></div>
+      <svg id="trace" viewBox="0 0 400 400" preserveAspectRatio="none" aria-hidden="true">
+        <defs><marker id="ah" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff4d5e"/></marker></defs>
+        <g id="tr"></g>
+      </svg>
+    </div>
+    <div class="row">
+      <button id="clear" class="alt">Clear board</button>
+      <button id="solve">Find words</button>
+    </div>
+    <div class="best" id="best"><p class="m">Capture a board, upload a screenshot, or type the 16 letters in.</p></div>
+    <div class="words" id="words"></div>
+    <details><summary>What the camera saw</summary><canvas id="seen" width="1" height="1"></canvas></details>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const grid = $('grid'), video = $('video'), statusEl = $('status');
+let trie = null, worker = null, found = null, busy = false;
+
+// ---------- board cells ----------
+grid.innerHTML = Array.from({length:16}, (_, i) =>
+  `<input class="cell" id="c${i}" maxlength="2" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Row ${(i>>2)+1}, column ${(i&3)+1}">`).join('');
+const cells = [...grid.children];
+cells.forEach((el, i) => {
+  el.addEventListener('focus', () => el.select());
+  el.addEventListener('input', () => {
+    let v = el.value.toUpperCase().replace(/[^A-Z]/g, '');
+    v = v.startsWith('QU') ? 'QU' : v.slice(-1);
+    el.value = v; el.classList.remove('bad');
+    clearResults();
+    if (v && i < 15) cells[i + 1].focus();
+    if (cells.every(c => c.value)) runSolve();
+  });
+});
+const getBoard = () => cells.map(c => c.value.toUpperCase());
+function setBoard(letters){ letters.forEach((l, i) => { cells[i].value = l === '?' ? '' : l; cells[i].classList.toggle('bad', l === '?'); }); }
+
+function status(msg, err=false, p=null){ statusEl.textContent = msg; statusEl.classList.toggle('err', err); if (p !== null) $('prog').style.width = (p*100)+'%'; }
+
+// ---------- dictionary ----------
+async function loadWords(){
+  try {
+    const t = await (await fetch('words.txt')).text();
+    trie = {};
+    for (const line of t.split('\n')) {
+      const w = line.trim().toUpperCase();
+      if (w.length < 3 || !/^[A-Z]+$/.test(w)) continue;
+      let n = trie; for (const ch of w) n = n[ch] || (n[ch] = {}); n.$ = w;
+    }
+    status('Ready. Start the camera or upload a screenshot.', false, 0);
+    if (cells.every(c => c.value)) runSolve();
+  } catch (e) { status('Could not load words.txt. Serve this folder over http(s), not file://.', true); }
+}
+
+// ---------- solver ----------
+function solve(b){
+  const out = new Map(), used = Array(16).fill(false), path = [];
+  const dfs = (i, node) => {
+    for (const ch of b[i]) { node = node[ch]; if (!node) return; }
+    used[i] = true; path.push(i);
+    if (node.$ && !out.has(node.$)) out.set(node.$, [...path]);
+    const r = i >> 2, c = i & 3;
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      const nr = r + dr, nc = c + dc;
+      if ((dr || dc) && nr >= 0 && nr < 4 && nc >= 0 && nc < 4 && !used[nr*4+nc]) dfs(nr*4+nc, node);
+    }
+    used[i] = false; path.pop();
+  };
+  for (let i = 0; i < 16; i++) dfs(i, trie);
+  return out;
+}
+
+function clearResults(){ found = null; $('tr').innerHTML = ''; $('words').innerHTML = ''; cells.forEach(c => c.classList.remove('on','start'));
+  $('best').innerHTML = '<p class="m">Fill all 16 tiles to find words.</p>'; }
+
+function runSolve(){
+  const b = getBoard();
+  if (b.some(l => !l)) { status('Some tiles are empty. Tap them to type the letter.', true); return; }
+  if (!trie) { status('Still loading the word list…'); return; }
+  found = solve(b);
+  const ranked = [...found.keys()].sort((a, z) => z.length - a.length || a.localeCompare(z));
+  if (!ranked.length) { $('best').innerHTML = '<p class="m">No words found on this board.</p>'; return; }
+  const groups = {};
+  for (const w of ranked) (groups[w.length] ||= []).push(w);
+  $('words').innerHTML = Object.keys(groups).sort((a, z) => z - a).map(n =>
+    `<div><h3>${n} letters · ${groups[n].length}</h3><div class="chips">${groups[n].map(w => `<button data-w="${w}">${w}</button>`).join('')}</div></div>`).join('');
+  show(ranked[0]);
+  status(`Found ${ranked.length} words.`, false, 0);
+}
+
+function show(word){
+  const path = found.get(word), b = getBoard();
+  cells.forEach((c, i) => { c.classList.toggle('on', path.includes(i)); c.classList.toggle('start', path[0] === i); });
+  document.querySelectorAll('.chips button').forEach(x => x.classList.toggle('sel', x.dataset.w === word));
+  $('best').innerHTML = `<div class="w"></div><p class="m"></p>`;
+  $('best').querySelector('.w').textContent = word;
+  $('best').querySelector('.m').textContent = `${word.length} letters · swipe ` + path.map(i => b[i]).join(' → ');
+  const ctr = i => [ (i & 3) * 100 + 50, (i >> 2) * 100 + 50 ];
+  let s = '';
+  for (let k = 0; k + 1 < path.length; k++) {
+    const [ax, ay] = ctr(path[k]), [bx, by] = ctr(path[k+1]);
+    const ex = bx - (bx - ax) * .3, ey = by - (by - ay) * .3;
+    s += `<line x1="${ax}" y1="${ay}" x2="${ex}" y2="${ey}" stroke="#ff4d5e" stroke-opacity=".75" stroke-width="9" stroke-linecap="round" marker-end="url(#ah)"/>`;
+  }
+  path.forEach((i, k) => {
+    const x = (i & 3) * 100 + 22, y = (i >> 2) * 100 + 22;
+    s += `<circle cx="${x}" cy="${y}" r="14" fill="${k ? '#ff4d5e' : '#2fbf71'}"/><text x="${x}" y="${y + 5}" text-anchor="middle" font-size="15" font-weight="700" fill="#fff" font-family="Lexend,sans-serif">${k + 1}</text>`;
+  });
+  $('tr').innerHTML = s;
+}
+$('words').addEventListener('click', e => { const w = e.target.dataset?.w; if (w) show(w); });
+$('solve').addEventListener('click', runSolve);
+$('clear').addEventListener('click', () => { cells.forEach(c => { c.value = ''; c.classList.remove('bad'); }); clearResults(); cells[0].focus(); });
+
+// ---------- image helpers ----------
+function toCanvas(src, sx, sy, sw, sh, maxSide){
+  const k = Math.min(1, maxSide / Math.max(sw, sh));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+  c.getContext('2d', {willReadFrequently:true}).drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c;
+}
+
+// Find the 16 light, grey-ish tiles. Returns boxes in canvas pixels, row by row, or null.
+function findTiles(canvas){
+  const c = toCanvas(canvas, 0, 0, canvas.width, canvas.height, 800), k = canvas.width / c.width;
+  const W = c.width, H = c.height, d = c.getContext('2d').getImageData(0, 0, W, H).data;
+  const m = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) {
+    const r = d[i*4], g = d[i*4+1], b = d[i*4+2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    if (mx > 110 && mx - mn < .28 * mx) m[i] = 1;
+  }
+  const e = new Uint8Array(W * H);
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x; if (m[i] && m[i-1] && m[i+1] && m[i-W] && m[i+W]) e[i] = 1;
+  }
+  const seen = new Uint8Array(W * H), stack = new Int32Array(W * H), boxes = [];
+  for (let s = 0; s < W * H; s++) {
+    if (!e[s] || seen[s]) continue;
+    let top = 0, x0 = W, x1 = 0, y0 = H, y1 = 0, n = 0; stack[top++] = s; seen[s] = 1;
+    while (top) {
+      const i = stack[--top], x = i % W, y = (i / W) | 0; n++;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (const j of [i-1, i+1, i-W, i+W]) if (j >= 0 && j < W*H && e[j] && !seen[j]) { seen[j] = 1; stack[top++] = j; }
+    }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (w > Math.min(W, H) / 14 && w / h > .7 && w / h < 1.4 && n > .3 * w * h) boxes.push({x:x0, y:y0, w, h});
+  }
+  if (boxes.length < 16) return null;
+  const areas = boxes.map(b => b.w * b.h).sort((a, z) => a - z), med = areas[areas.length >> 1];
+  const pick = boxes.sort((a, z) => Math.abs(a.w*a.h - med) - Math.abs(z.w*z.h - med)).slice(0, 16)
+                    .sort((a, z) => a.y - z.y);
+  const rows = [0,1,2,3].map(r => pick.slice(r*4, r*4+4).sort((a, z) => a.x - z.x));
+  const tol = Math.sqrt(med) * .5;
+  for (const row of rows) { const ys = row.map(b => b.y + b.h/2); if (Math.max(...ys) - Math.min(...ys) > tol) return null; }
+  return rows.flat().map(b => ({x:b.x*k, y:b.y*k, w:b.w*k, h:b.h*k}));
+}
+
+function equalSplit(canvas){
+  const s = canvas.width / 4, out = [];
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) out.push({x:c*s + s*.06, y:r*s + s*.06, w:s*.88, h:s*.88});
+  return out;
+}
+
+function otsu(hist, total){
+  let sum = 0; for (let t = 0; t < 256; t++) sum += t * hist[t];
+  let sB = 0, wB = 0, best = -1, th = 127;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t]; if (!wB) continue; const wF = total - wB; if (!wF) break;
+    sB += t * hist[t]; const v = wB * wF * (sB/wB - (sum - sB)/wF) ** 2;
+    if (v > best) { best = v; th = t; }
+  }
+  return th;
+}
+
+// Crop the letter (skip the point dots), binarise, and return a clean canvas, or null if blank.
+function letterCanvas(src, b){
+  const sx = b.x + b.w*.15, sy = b.y + b.h*.08, sw = b.w*.70, sh = b.h*.62;
+  const scale = 110 / sh, W = Math.round(sw*scale), H = 110, P = 24;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', {willReadFrequently:true});
+  g.drawImage(src, sx, sy, sw, sh, 0, 0, W, H);
+  const id = g.getImageData(0, 0, W, H), d = id.data, gray = new Uint8Array(W*H), hist = new Array(256).fill(0);
+  for (let i = 0; i < W*H; i++) { const v = (d[i*4]*.299 + d[i*4+1]*.587 + d[i*4+2]*.114) | 0; gray[i] = v; hist[v]++; }
+  const th = otsu(hist, W*H);
+  let dark = new Uint8Array(W*H), nd = 0;
+  for (let i = 0; i < W*H; i++) if (gray[i] <= th) { dark[i] = 1; nd++; }
+  if (nd > W*H/2) { for (let i = 0; i < W*H; i++) dark[i] ^= 1; }
+  // remove dark blobs touching the crop edge (tile shadows, rims)
+  const st = [];
+  for (let x = 0; x < W; x++) st.push(x, (H-1)*W + x);
+  for (let y = 0; y < H; y++) st.push(y*W, y*W + W - 1);
+  while (st.length) { const i = st.pop(); if (!dark[i]) continue; dark[i] = 0; const x = i % W;
+    if (x > 0) st.push(i-1); if (x < W-1) st.push(i+1); if (i >= W) st.push(i-W); if (i < W*(H-1)) st.push(i+W); }
+  let left = 0; for (let i = 0; i < W*H; i++) left += dark[i];
+  if (left < W*H*.01) return null;
+  const out = document.createElement('canvas'); out.width = W + 2*P; out.height = H + 2*P;
+  const og = out.getContext('2d'); og.fillStyle = '#fff'; og.fillRect(0, 0, out.width, out.height);
+  for (let i = 0; i < W*H; i++) { const v = dark[i] ? 0 : 255; d[i*4] = d[i*4+1] = d[i*4+2] = v; d[i*4+3] = 255; }
+  og.putImageData(id, P, P);
+  return out;
+}
+
+async function getWorker(){
+  if (worker) return worker;
+  status('Loading the letter reader (first time only)…', false, .05);
+  worker = await Tesseract.createWorker('eng', 1);
+  await worker.setParameters({ tessedit_pageseg_mode: '10', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' });
+  return worker;
+}
+
+// Single-character mode (psm 10) sometimes returns nothing for a clear letter,
+// so a blank result is retried as a single word (8) and then as raw text (13).
+async function ocrTile(w, lc){
+  for (const psm of ['10', '8', '13']) {
+    if (psm !== '10') await w.setParameters({ tessedit_pageseg_mode: psm });
+    const { data } = await w.recognize(lc);
+    if (psm !== '10') await w.setParameters({ tessedit_pageseg_mode: '10' });
+    const s = data.text.toUpperCase().replace(/[^A-Z]/g, '');
+    if (s) return s.startsWith('QU') ? 'QU' : s[0];
+  }
+  return '?';
+}
+
+async function readBoard(canvas){
+  if (busy) return; busy = true;
+  try {
+    let boxes = findTiles(canvas), how = 'found the tiles';
+    if (!boxes) { boxes = equalSplit(canvas); how = 'used the guide grid'; }
+    const seen = $('seen'); seen.width = canvas.width; seen.height = canvas.height;
+    const sg = seen.getContext('2d'); sg.drawImage(canvas, 0, 0); sg.strokeStyle = '#ff4d5e'; sg.lineWidth = Math.max(2, canvas.width/200);
+    boxes.forEach(b => sg.strokeRect(b.x, b.y, b.w, b.h));
+    const w = await getWorker(), letters = [];
+    for (let i = 0; i < 16; i++) {
+      status(`Reading tile ${i+1} of 16…`, false, (i+1)/16);
+      const lc = letterCanvas(canvas, boxes[i]);
+      let t = '?';
+      if (lc) t = await ocrTile(w, lc);
+      letters.push(t);
+    }
+    setBoard(letters); clearResults();
+    const bad = letters.filter(l => l === '?').length;
+    if (bad) status(`Read the board (${how}), but ${bad} tile${bad>1?'s':''} came out blank. Tap the outlined tiles to fill them in.`, true, 0);
+    else { status(`Read the board (${how}). Check the letters, then look below.`, false, 0); runSolve(); }
+  } catch (e) { status('Something went wrong reading the board: ' + e.message, true, 0); }
+  busy = false;
+}
+
+// ---------- camera ----------
+$('start').addEventListener('click', async () => {
+  if (!navigator.mediaDevices?.getUserMedia) { status('This browser cannot use the camera here. The page needs https (or localhost).', true); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    video.srcObject = stream; await video.play();
+    $('camoff').hidden = true; $('snap').disabled = false;
+    status('Fit the board inside the white frame, then capture.');
+    getWorker().then(() => status('Fit the board inside the white frame, then capture.', false, 0)).catch(() => {});
+  } catch (e) { status('Camera unavailable (' + e.name + '). You can upload a screenshot instead.', true); }
+});
+
+$('snap').addEventListener('click', () => {
+  const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return;
+  const side = Math.min(vw, vh) * .88;   // the guide is inset 6% on each side of the square view
+  readBoard(toCanvas(video, (vw - side)/2, (vh - side)/2, side, side, 1200));
+});
+
+$('file').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image(); img.src = URL.createObjectURL(f);
+  await img.decode();
+  const full = toCanvas(img, 0, 0, img.naturalWidth, img.naturalHeight, 1600);
+  if (findTiles(full)) readBoard(full);
+  else { const s = Math.min(full.width, full.height); readBoard(toCanvas(full, (full.width - s)/2, (full.height - s)/2, s, s, 1200)); }
+  e.target.value = '';
+});
+
+loadWords();
+}
+</script>
+</body>
+</html>
