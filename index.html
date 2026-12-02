@@ -49,6 +49,12 @@ button:focus-visible,.btn:focus-within,input:focus-visible{outline:3px solid #8f
 .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 .row>*{flex:1 1 150px}
 #status{min-height:1.5em;margin:12px 0 0;color:var(--mute)}
+.stage video{transform-origin:50% 50%;transition:transform .1s}
+.zoom{display:flex;align-items:center;gap:12px;margin-top:14px}
+.zoom[hidden]{display:none}
+.zoom label{color:var(--mute);font-size:14px;flex:none}
+.zoom output{font-weight:600;min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums;flex:none}
+.zoom input{flex:1;height:44px;accent-color:var(--path);cursor:pointer}
 #status.err{color:#ffb3ba}
 .bar{height:6px;border-radius:3px;background:var(--tray);overflow:hidden;margin-top:8px}
 .bar i{display:block;height:100%;width:0;background:var(--go);transition:width .2s}
@@ -61,6 +67,11 @@ button:focus-visible,.btn:focus-within,input:focus-visible{outline:3px solid #8f
       <div class="camoff" id="camoff">
         <div><p style="margin:0 0 14px">Camera is off</p><button id="start">Start camera</button></div>
       </div>
+    </div>
+    <div class="zoom" id="zoomrow" hidden>
+      <label for="zoom">Zoom</label>
+      <input id="zoom" type="range" min="1" max="4" step="0.1" value="1">
+      <output id="zoomval" for="zoom">1.0×</output>
     </div>
     <div class="row">
       <button id="snap" disabled>Capture board</button>
@@ -113,6 +124,7 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
 const $ = id => document.getElementById(id);
 const grid = $('grid'), video = $('video'), statusEl = $('status');
 let trie = null, worker = null, found = null, busy = false;
+let track = null, hwZoom = false, digiZoom = 1;
 
 // ---------- board cells ----------
 grid.innerHTML = Array.from({length:16}, (_, i) =>
@@ -350,14 +362,44 @@ $('start').addEventListener('click', async () => {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     video.srcObject = stream; await video.play();
     $('camoff').hidden = true; $('snap').disabled = false;
+    setupZoom(stream);
     status('Fit the board inside the white frame, then capture.');
     getWorker().then(() => status('Fit the board inside the white frame, then capture.', false, 0)).catch(() => {});
   } catch (e) { status('Camera unavailable (' + e.name + '). You can upload a screenshot instead.', true); }
 });
 
+// Zoom: use the camera's own zoom when the browser exposes it (mostly Android Chrome);
+// otherwise zoom digitally by scaling the preview and cropping the capture to match.
+const zoomEl = $('zoom'), zoomVal = $('zoomval');
+function setupZoom(stream){
+  track = stream.getVideoTracks()[0];
+  const caps = track.getCapabilities?.() || {};
+  hwZoom = !!(caps.zoom && caps.zoom.max > caps.zoom.min);
+  if (hwZoom) {
+    zoomEl.min = caps.zoom.min; zoomEl.max = Math.min(caps.zoom.max, 10);
+    zoomEl.step = caps.zoom.step || 0.1;
+    zoomEl.value = track.getSettings().zoom ?? caps.zoom.min;
+  } else { zoomEl.min = 1; zoomEl.max = 4; zoomEl.step = 0.1; zoomEl.value = 1; }
+  $('zoomrow').hidden = false;
+  applyZoom();
+}
+async function applyZoom(){
+  const z = parseFloat(zoomEl.value);
+  zoomVal.textContent = z.toFixed(1) + '×';
+  if (hwZoom) {
+    try { await track.applyConstraints({ advanced: [{ zoom: z }] }); }
+    catch { hwZoom = false; zoomEl.min = 1; zoomEl.max = 4; zoomEl.value = 1; return applyZoom(); }
+  } else {
+    digiZoom = z;
+    video.style.transform = `scale(${z})`;
+  }
+}
+zoomEl.addEventListener('input', applyZoom);
+
 $('snap').addEventListener('click', () => {
   const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return;
-  const side = Math.min(vw, vh) * .88;   // the guide is inset 6% on each side of the square view
+  // the guide is inset 6% on each side of the square view; digital zoom shrinks the visible area
+  const side = Math.min(vw, vh) * .88 / digiZoom;
   readBoard(toCanvas(video, (vw - side)/2, (vh - side)/2, side, side, 1200));
 });
 
