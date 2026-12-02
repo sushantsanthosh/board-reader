@@ -118,7 +118,7 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
     <div class="best" id="best"><p class="m">Start scanning, upload a screenshot, or type the 16 letters in.</p></div>
     <div class="words" id="words"></div>
     <details><summary>What the camera saw</summary><canvas id="seen" width="1" height="1"></canvas></details>
-    <p style="margin-top:18px;font-size:13px;color:var(--mute)">Version 4 · continuous scan with voting</p>
+    <p style="margin-top:18px;font-size:13px;color:var(--mute)">Version 5 · recognises I by shape</p>
   </section>
 </main>
 
@@ -308,12 +308,20 @@ function letterCanvas(src, b){
   for (let y = 0; y < H; y++) st.push(y*W, y*W + W - 1);
   while (st.length) { const i = st.pop(); if (!dark[i]) continue; dark[i] = 0; const x = i % W;
     if (x > 0) st.push(i-1); if (x < W-1) st.push(i+1); if (i >= W) st.push(i-W); if (i < W*(H-1)) st.push(i+W); }
-  let left = 0; for (let i = 0; i < W*H; i++) left += dark[i];
+  let left = 0, bx0 = W, bx1 = -1, by0 = H, by1 = -1;
+  for (let i = 0; i < W*H; i++) if (dark[i]) {
+    left++; const x = i % W, y = (i / W) | 0;
+    if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
+  }
   if (left < W*H*.01) return null;
+  // A capital I is a tall, thin, solid bar. OCR often reads it as E/N/L, so recognise it by shape.
+  const bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
+  const isBar = bh > H*.35 && bw / bh < .3 && left / (bw * bh) > .65;
   const out = document.createElement('canvas'); out.width = W + 2*P; out.height = H + 2*P;
   const og = out.getContext('2d'); og.fillStyle = '#fff'; og.fillRect(0, 0, out.width, out.height);
   for (let i = 0; i < W*H; i++) { const v = dark[i] ? 0 : 255; d[i*4] = d[i*4+1] = d[i*4+2] = v; d[i*4+3] = 255; }
   og.putImageData(id, P, P);
+  out.isBar = isBar;
   return out;
 }
 
@@ -349,7 +357,7 @@ async function ocrBoard(canvas, quiet){
   for (let i = 0; i < 16; i++) {
     if (!quiet) status(`Reading tile ${i+1} of 16…`, false, (i+1)/16);
     const lc = letterCanvas(canvas, boxes[i]);
-    letters.push(lc ? await ocrTile(w, lc) : '?');
+    letters.push(!lc ? '?' : lc.isBar ? 'I' : await ocrTile(w, lc));
   }
   return { letters, how };
 }
